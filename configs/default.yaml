@@ -1,0 +1,121 @@
+# =====================================================================
+# 风电功率预测 Demo —— 统一集中配置（唯一参数来源）
+# 所有字段由 src/wind_forecast/config.py 中的 Pydantic Schema 强校验，
+# 未声明的字段会直接报错；命令行可用 --set a.b.c=value 覆盖任意字段。
+# =====================================================================
+
+project:
+  name: wind-power-forecast-demo
+  seed: 42                    # 全局随机种子：数据合成 / 采样 / 模型初始化
+  deterministic: true         # torch 确定性算子
+  output_dir: outputs         # 每次运行产物：outputs/<pipeline>/<run_id>/
+  log_level: INFO
+
+data:
+  # synthetic: 按真实数据 Schema 合成（100 场站 2018—2025 的假设数据接口）
+  # file     : 从 raw_dir 读取真实数据（目录约定见 README "数据接入"）
+  source: synthetic
+  raw_dir: data/raw
+  cache_dir: data/cache
+  use_cache: true
+  n_farms_universe: 100       # 场站全集规模（天润全国 100 个风电场）
+  farm_ids: [WF001, WF002, WF003]   # Demo 默认只取 3 个场站，全量见 configs/full.yaml
+  start: "2024-01-01"         # 闭区间起点
+  end: "2025-01-01"           # 开区间终点
+  scada_freq: 10min           # SCADA 原始分辨率
+  seas5_publication_lag_days: 5   # SEAS5 每月 1 日起报、约 5 日发布，防止信息泄露
+  nwp_proxy_error_std: 0.12   # ERA5 是再分析，用作 NWP 代理时叠加的相对误差（AR(1)）
+  qc:
+    max_wind_speed: 40.0
+    min_power_pu: -0.02
+    max_power_pu: 1.05
+    stuck_steps: 6            # 连续 N 个 SCADA 点数值不变且出力>0 视为死值
+    max_interp_steps: 4       # 仅对 <=N 个点的短缺测做线性插值
+    mask_curtailment: true    # 限电时段不作为监督目标（目标置 NaN，损失中屏蔽）
+  synthetic:
+    missing_rate: 0.01
+    outlier_rate: 0.002
+    curtailment_events_per_month: 3.0
+  split:                      # 按时间顺序切分，杜绝未来信息泄露
+    train_ratio: 0.70
+    val_ratio: 0.15
+
+pipelines:
+  # ---------------- 超短期：0~4h，15min，GBDT 直接多步 ----------------
+  ultra_short:
+    model: lightgbm           # lightgbm | xgboost
+    freq: 15min
+    horizon: 16               # 16 × 15min = 4h
+    lags: [1, 2, 3, 4, 6, 8, 12, 16]
+    rolling_windows: [4, 8, 16]
+    lag_columns: [p_pu, wind_speed]
+    current_columns: [wind_speed, nwp_ws100, nwp_wd_sin, nwp_wd_cos, nwp_rho, nwp_shear]
+    lead_columns: [nwp_ws100, nwp_wd_sin, nwp_wd_cos, nwp_rho]   # t+h 时刻的 NWP 预报值
+    gbdt:
+      n_estimators: 400
+      learning_rate: 0.05
+      num_leaves: 31
+      max_depth: -1
+      min_child_samples: 40
+      subsample: 0.8
+      colsample_bytree: 0.8
+      reg_lambda: 1.0
+      early_stopping_rounds: 30
+      n_jobs: -1
+
+  # ---------------- 短期：0~72h，1h，长序列循环/卷积网络 ----------------
+  short_term:
+    model: lstm               # lstm | gru | tcn
+    freq: 1h
+    lookback: 168             # 7 天历史
+    horizon: 72               # 未来 72h
+    stride: 2
+    max_missing_ratio: 0.1
+    past_features: [p_pu, wind_speed, nwp_ws100, nwp_wd_sin, nwp_wd_cos, nwp_rho,
+                    hour_sin, hour_cos, doy_sin, doy_cos]
+    net:
+      hidden_size: 64
+      num_layers: 2
+      dropout: 0.1
+      tcn_channels: [32, 32, 32, 32, 32, 32]   # 6 层膨胀卷积，感受野 253 >= lookback
+      kernel_size: 3
+    train:
+      epochs: 15
+      batch_size: 128
+      lr: 0.001
+      weight_decay: 0.0
+      patience: 4
+      grad_clip: 1.0
+      device: auto            # auto | cpu | cuda
+
+  # ---------------- 多特征融合：0~48h，1h，多源 + 未来已知协变量 ----------------
+  fusion:
+    model: cnn_lstm           # cnn_lstm | transformer
+    freq: 1h
+    lookback: 72
+    horizon: 48
+    stride: 2
+    max_missing_ratio: 0.1
+    past_features: [p_pu, wind_speed, ambient_temp]           # 仅历史可观测（SCADA）
+    future_features: [nwp_ws100, nwp_ws10, nwp_wd_sin, nwp_wd_cos, nwp_rho, nwp_shear, nwp_t2m,
+                      seas5_ws100_anom, seas5_t2m_anom, seas5_ws100_spread,
+                      hour_sin, hour_cos, doy_sin, doy_cos]   # 历史+未来均已知（ERA5/SEAS5/日历）
+    static_features: [capacity_mw, hub_height_m, elevation_m, lat, lon, rated_ws]
+    net:
+      cnn_channels: 32
+      kernel_size: 3
+      lstm_hidden: 64
+      lstm_layers: 2
+      d_model: 64
+      n_heads: 4
+      n_layers: 2
+      ff_dim: 128
+      dropout: 0.1
+    train:
+      epochs: 15
+      batch_size: 128
+      lr: 0.001
+      weight_decay: 0.0001
+      patience: 4
+      grad_clip: 1.0
+      device: auto

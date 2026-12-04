@@ -1,0 +1,45 @@
+# 全量生产配置示例：天润全国 100 个风电场、2018—2025 真实数据
+# 前置条件：按 README "数据接入" 一节把 SCADA / ERA5 / SEAS5 落到 data/raw 下
+_base_: default.yaml
+
+project:
+  output_dir: outputs/full
+
+data:
+  source: file
+  start: "2018-01-01"
+  end: "2026-01-01"
+  farm_ids: [WF001, WF002, WF003, WF004, WF005, WF006, WF007, WF008, WF009, WF010,
+             WF011, WF012, WF013, WF014, WF015, WF016, WF017, WF018, WF019, WF020,
+             WF021, WF022, WF023, WF024, WF025, WF026, WF027, WF028, WF029, WF030,
+             WF031, WF032, WF033, WF034, WF035, WF036, WF037, WF038, WF039, WF040,
+             WF041, WF042, WF043, WF044, WF045, WF046, WF047, WF048, WF049, WF050,
+             WF051, WF052, WF053, WF054, WF055, WF056, WF057, WF058, WF059, WF060,
+             WF061, WF062, WF063, WF064, WF065, WF066, WF067, WF068, WF069, WF070,
+             WF071, WF072, WF073, WF074, WF075, WF076, WF077, WF078, WF079, WF080,
+             WF081, WF082, WF083, WF084, WF085, WF086, WF087, WF088, WF089, WF090,
+             WF091, WF092, WF093, WF094, WF095, WF096, WF097, WF098, WF099, WF100]
+  split:
+    train_ratio: 0.75         # 2018—2023 训练
+    val_ratio: 0.125          # 2024 验证，2025 测试
+
+pipelines:
+  ultra_short:
+    gbdt:
+      n_estimators: 2000
+      learning_rate: 0.03
+      num_leaves: 127
+  short_term:
+    stride: 1
+    net:
+      hidden_size: 128
+    train:
+      epochs: 50
+      batch_size: 512
+      patience: 6
+  fusion:
+    stride: 1
+    train:
+      epochs: 50
+      batch_size: 512
+      patience: 6

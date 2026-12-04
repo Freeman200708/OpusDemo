@@ -1,0 +1,40 @@
+# 冒烟/CI 配置：继承 default.yaml，仅覆盖规模相关参数，1~2 分钟跑通三条链路
+_base_: default.yaml
+
+project:
+  output_dir: outputs/smoke
+
+data:
+  farm_ids: [WF001, WF002]
+  start: "2024-01-01"
+  end: "2024-03-01"
+  cache_dir: data/cache/smoke
+
+pipelines:
+  ultra_short:
+    gbdt:
+      n_estimators: 60
+  short_term:
+    lookback: 48
+    horizon: 24
+    stride: 4
+    net:
+      hidden_size: 16
+      num_layers: 1
+      tcn_channels: [16, 16, 16, 16]
+    train:
+      epochs: 2
+  fusion:
+    lookback: 24
+    horizon: 24
+    stride: 4
+    net:
+      cnn_channels: 8
+      lstm_hidden: 16
+      lstm_layers: 1
+      d_model: 16
+      n_heads: 2
+      n_layers: 1
+      ff_dim: 32
+    train:
+      epochs: 2
